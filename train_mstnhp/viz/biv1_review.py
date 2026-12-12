@@ -109,7 +109,10 @@ def fit(out, rep):
     if prior.exists():
         with np.load(prior) as old:
             jumps = np.flatnonzero(np.diff(old['ts'])==0)
-            np.testing.assert_allclose(old['ts'][jumps],events)
+            # Prior evaluation includes the final event.
+            np.testing.assert_allclose(old['ts'][jumps], t[1:])
+            jumps = jumps[:-1]
+            np.testing.assert_allclose(old['ts'][jumps], events)
             delta = np.max(abs(old['curve'][jumps+1]-diagnostic[:,1]))
             print('Max absolute post-event difference from old evaluation',delta)
     np.savez_compressed(out/f'fit_{rep:03d}.npz',times=q,truth=curves[:n,0],curve=curves[:n,1],
