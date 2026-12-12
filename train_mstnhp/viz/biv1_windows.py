@@ -21,13 +21,14 @@ WINDOWS = np.array([[7.3,7.7,8.1], [21.7,22.1,22.5],
 GRID = spatial_grid(40)[0]
 
 
-def calculate(seq, checkpoint):
+def calculate(seq, checkpoint=None, *, queries=None, model=None):
     import torch
     from evaluation.model_intensity import load_model, sequence_arrays
     t, xy, marks = sequence_arrays(seq, 2, 100.)
-    model, dims = load_model(checkpoint, dict(hidden_size=32, n_comps=3, spatial_npoints=40),
-                             dict(num_event_types=2, pad_token_id=2))
-    print(checkpoint, dims)
+    if model is None:
+        model, dims = load_model(checkpoint, dict(hidden_size=32, n_comps=3, spatial_npoints=40),
+                                 dict(num_event_types=2, pad_token_id=2))
+        print(checkpoint, dims)
     model = model.float().eval()
     model.spatial_npoints = 40
     times = torch.tensor(t[None], dtype=torch.float32)
@@ -40,7 +41,7 @@ def calculate(seq, checkpoint):
         _, decays, states = model.forward(batch)
         # Same spatial sampler as make_multiple_equal_dtimespace_samples.
         offsets = model.make_multiple_dspace_loss_samples(places)[0]
-        for u in WINDOWS.flat:
+        for u in (WINDOWS.flat if queries is None else queries):
             i = int(np.searchsorted(t, u, side="left"))-1
             if not 0 <= i < len(t)-1:
                 raise ValueError(f"Time {u} outside first-to-last event range. Check sequence.")
@@ -61,19 +62,23 @@ def calculate(seq, checkpoint):
             if not np.isfinite(fitted).all():
                 raise ValueError("Nonfinite model output")
             fields.append(np.stack([true, fitted]))
+            if queries is not None:
+                continue
             print(f"t={u:.1f}  previous event={i} at {t[i]:.6f}  next={t[i+1]:.6f}")
+    if queries is not None:
+        return np.stack(fields).reshape(-1, 2, 40, 40, 2)
     return np.stack(fields).reshape(4,3,2,40,40,2), t, xy, marks
 
 
-def render(out, fields, t, xy, marks):
+def render(out, fields, t, xy, marks, windows=WINDOWS):
     out.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out/'maps.npz', times=WINDOWS, true=fields[:,:,0],
+    np.savez_compressed(out/'maps.npz', times=windows, true=fields[:,:,0],
                         fitted=fields[:,:,1], grid=GRID, event_times=t, xy=xy, marks=marks)
     with (out/'snapshots.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(['type','time','source','min','max','peak_x','peak_y',
                          'last_event_index','last_event_time','last_event_type','last_x','last_y'])
-        for w, times in enumerate(WINDOWS):
+        for w, times in enumerate(windows):
             for k in range(2):
                 maps = fields[w,:,:,:,:,k]
                 name = f'window_{times[0]:04.1f}_type{k}'
